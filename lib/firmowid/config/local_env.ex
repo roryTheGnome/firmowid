@@ -144,10 +144,7 @@ defmodule Firmowid.Config.LocalEnv do
       "--silent"
     ]
 
-    task =
-      Task.async(fn ->
-        System.cmd(infisical, args, input: "", stderr_to_stdout: true)
-      end)
+    task = Task.async(fn -> run_infisical_export_cmd(infisical, args) end)
 
     case Task.yield(task, @infisical_export_timeout) || Task.shutdown(task) do
       {:ok, {dotenv, 0}} -> {:ok, dotenv}
@@ -155,6 +152,23 @@ defmodule Firmowid.Config.LocalEnv do
       _ -> {:error, :timeout}
     end
   end
+
+  defp run_infisical_export_cmd(infisical, args) do
+    case :os.type() do
+      {:unix, _} ->
+        command =
+          [infisical | args]
+          |> Enum.map(&shell_escape/1)
+          |> Enum.join(" ")
+
+        System.shell(command, close_stdin: true, stderr_to_stdout: true)
+
+      {:win32, _} ->
+        System.cmd(infisical, args, stderr_to_stdout: true)
+    end
+  end
+
+  defp shell_escape(arg), do: "'" <> String.replace(arg, "'", "'\\''") <> "'"
 
   defp load_dotenv_file do
     ".env.worktree" |> File.read!() |> parse_dotenv() |> System.put_env()
