@@ -36,6 +36,12 @@ defmodule Firmowid.Timetracker.ProjectBudget do
           percent: Decimal.t(),
           status: status()
         }
+  @type invoice_row :: %{
+          id: String.t(),
+          seller_display_name: String.t() | nil,
+          sale_date: Date.t() | nil,
+          share: Decimal.t()
+        }
 
   @doc """
   Returns budget usage for `project` in the period selected by `reference_date`,
@@ -77,6 +83,30 @@ defmodule Firmowid.Timetracker.ProjectBudget do
     projects
     |> Enum.filter(&budget_configured?/1)
     |> Map.new(fn project -> {project.id, compute_usage(project, reference_date, scope)} end)
+  end
+
+  @doc """
+  Returns tagged cost invoices for an amount budget period, or `nil` when the
+  project has no amount budget or the actor is not an admin.
+  """
+  @spec tagged_cost_invoice_breakdown(Project.t(), Date.t(), Scope.t()) ::
+          %{invoices: [invoice_row()], total_invoice_cost: Decimal.t()} | nil
+  def tagged_cost_invoice_breakdown(project, reference_date, scope) do
+    with true <- admin_scope?(scope),
+         true <- budget_configured?(project),
+         :amount <- project.budget_kind do
+      period = period(project, reference_date)
+      invoices = tagged_cost_invoice_rows(project, period, scope)
+
+      total_invoice_cost =
+        invoices
+        |> Enum.map(& &1.share)
+        |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+
+      %{invoices: invoices, total_invoice_cost: total_invoice_cost}
+    else
+      _ -> nil
+    end
   end
 
   defp compute_usage(%Project{} = project, reference_date, scope) do
@@ -202,25 +232,42 @@ defmodule Firmowid.Timetracker.ProjectBudget do
       salary_by_user = Map.new(salaries, &{&1.member.user_id, &1.hourly_rate})
       session_salary_cost(month_sessions, salary_by_user)
     end)
+    |> Enum.reject(&is_nil/1)
     |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
   end
 
   defp session_salary_cost(sessions, salary_by_user) do
-    sessions
-    |> Enum.group_by(& &1.member.user_id)
-    |> Enum.map(fn {user_id, user_sessions} ->
-      time = user_sessions |> Enum.map(& &1.duration) |> Enum.sum()
-      rate = Map.get(salary_by_user, user_id)
-      hours = Timetracker.seconds_to_hours(time)
-      rate && Decimal.mult(rate, Decimal.new(hours))
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+    costs =
+      sessions
+      |> Enum.group_by(& &1.member.user_id)
+      |> Enum.map(fn {user_id, user_sessions} ->
+        rate = Map.get(salary_by_user, user_id)
+
+        if salary_rate_present?(rate) do
+          time = user_sessions |> Enum.map(& &1.duration) |> Enum.sum()
+          hours = Timetracker.seconds_to_hours(time)
+          Decimal.mult(rate, Decimal.new(hours))
+        end
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    case costs do
+      [] -> nil
+      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
+    end
   end
 
   defp tagged_cost_invoices(%Project{tag_definition_id: nil}, _period, _scope), do: Decimal.new(0)
 
   defp tagged_cost_invoices(%Project{tag_definition_id: tag_definition_id}, period, scope) do
+    tagged_cost_invoice_rows(%Project{tag_definition_id: tag_definition_id}, period, scope)
+    |> Enum.map(& &1.share)
+    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+  end
+
+  defp tagged_cost_invoice_rows(%Project{tag_definition_id: nil}, _period, _scope), do: []
+
+  defp tagged_cost_invoice_rows(%Project{tag_definition_id: tag_definition_id}, period, scope) do
     key = {:project, tag_definition_id}
 
     %{
@@ -231,11 +278,26 @@ defmodule Firmowid.Timetracker.ProjectBudget do
     }
     |> Invoicing.list_cost_invoices!(
       scope: scope,
-      load: [:effective_amount, entity_tags: [:tag_definition]]
+      load: [:effective_amount, :effective_sale_date, entity_tags: [:tag_definition]]
     )
-    |> Enum.map(&project_invoice_share(&1, key))
-    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+    |> Enum.map(fn invoice ->
+      share = project_invoice_share(invoice, key)
+
+      if Decimal.compare(share, 0) == :gt do
+        %{
+          id: invoice.id,
+          seller_display_name: invoice.seller_display_name,
+          sale_date: invoice.effective_sale_date,
+          share: share
+        }
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.sort_by(& &1.sale_date, {:desc, Date})
   end
+
+  defp salary_rate_present?(nil), do: false
+  defp salary_rate_present?(rate), do: not Decimal.equal?(rate, 0)
 
   defp project_invoice_share(invoice, key) do
     with {:ok, %Money{} = amount} <- invoice_amount_pln(invoice),

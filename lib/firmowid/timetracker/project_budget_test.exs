@@ -189,6 +189,47 @@ defmodule Firmowid.Timetracker.ProjectBudgetTest do
     end
   end
 
+  describe "tagged_cost_invoice_breakdown/3" do
+    test "returns nil for non-amount budgets" do
+      admin = admin_fixture()
+      scope = scope(admin)
+      project = budget_project!(admin, %{budget_kind: :hours, budget_limit: Decimal.new("100")})
+
+      assert ProjectBudget.tagged_cost_invoice_breakdown(project, Date.utc_today(), scope) == nil
+    end
+
+    test "returns tagged invoices for an amount budget" do
+      admin = admin_fixture()
+      scope = scope(admin)
+
+      project =
+        budget_project!(admin, %{
+          budget_kind: :amount,
+          budget_scope: :monthly,
+          budget_limit: Decimal.new("1000")
+        })
+
+      invoice = cost_invoice!(admin, %{sale_date: Date.utc_today(), issue_date: Date.utc_today()})
+
+      EntityTag.set_entity_project_tags!(
+        %{
+          entity_type: :cost_invoice,
+          resource_id: invoice.id,
+          tag_definition_ids: [project.tag_definition_id]
+        },
+        scope: scope
+      )
+
+      month = Date.utc_today() |> Date.beginning_of_month()
+
+      assert %{invoices: [row], total_invoice_cost: total} =
+               ProjectBudget.tagged_cost_invoice_breakdown(project, month, scope)
+
+      assert row.seller_display_name == "Supplier"
+      assert Decimal.equal?(total, Decimal.new("123.45"))
+    end
+  end
+
   defp scope(admin), do: Scope.new!(admin, admin.member.organization_id)
 
   defp budget_project!(admin, attrs) do

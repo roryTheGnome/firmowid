@@ -356,6 +356,63 @@
           </div>
         <% end %>
       </div>
+
+      <div :if={amount_budget?(@budget_usage)} class="space-y-4 rounded-sm bg-white p-4">
+        <p class="text-lg/tight">{gettext("Tagged cost invoices")}</p>
+
+        <%= if @tagged_cost_invoices == [] do %>
+          <div class="flex flex-col items-center justify-center gap-4 py-8">
+            <p class="text-center text-sm text-grey-700">
+              {gettext("No cost invoice tagged to this project was found in the selected period.")}
+            </p>
+          </div>
+        <% else %>
+          <div class="grid grid-cols-[minmax(0,1fr)_minmax(min-content,7rem)_minmax(min-content,7rem)] items-center gap-x-4 gap-y-2 max-md:grid-cols-[minmax(0,1fr)_max-content]">
+            <div class="col-span-full grid grid-cols-subgrid px-2 py-1 text-sm text-grey-500">
+              <p>{gettext("Counterparty")}</p>
+              <p class="text-right max-md:hidden">{gettext("Sale date")}</p>
+              <p class="text-right">{gettext("Project share")}</p>
+            </div>
+
+            <div class="col-span-full grid grid-cols-subgrid gap-y-0 divide-y-2 divide-grey-100">
+              <div
+                :for={invoice <- @tagged_cost_invoices}
+                class="col-span-full grid grid-cols-subgrid items-center border-grey-100 py-3 pr-4 pl-2 first:border-t-2 last:border-b-2 max-md:pr-2"
+              >
+                <.link
+                  kind="unstyled"
+                  navigate={InvoicingNavigation.cost_invoice_show_path(invoice.id)}
+                  class="min-w-0 leading-snug wrap-break-word underline decoration-grey-300 underline-offset-4 hover:decoration-current"
+                >
+                  {invoice.seller_display_name || "—"}
+                </.link>
+
+                <p class="text-right text-grey-500 max-md:hidden">
+                  <%= if invoice.sale_date do %>
+                    {Firmowid.Cldr.Date.to_string!(invoice.sale_date, format: :long)}
+                  <% else %>
+                    —
+                  <% end %>
+                </p>
+
+                <p class="text-right text-grey-900">
+                  {money_pln(invoice.share)}
+                </p>
+              </div>
+            </div>
+
+            <div class="col-span-full grid grid-cols-subgrid items-center p-2 leading-snug">
+              <p class="text-sm text-grey-500">
+                {pgettext("project members table", "Total")}
+              </p>
+              <div class="max-md:hidden" />
+              <p class="text-right font-bold">
+                {money_pln(@total_invoice_cost)}
+              </p>
+            </div>
+          </div>
+        <% end %>
+      </div>
     </div>
   </div>
 </div>

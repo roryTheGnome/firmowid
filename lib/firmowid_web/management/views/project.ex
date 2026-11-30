@@ -18,6 +18,7 @@ defmodule FirmowidWeb.Management.Views.Project do
   alias Firmowid.Timetracker.Project
   alias Firmowid.Timetracker.ProjectBudget
   alias FirmowidUI.Components.Inputs
+  alias FirmowidWeb.Invoicing.Utilities.Navigation, as: InvoicingNavigation
   alias FirmowidWeb.Management.Utilities.CounterpartyHelpers
   alias FirmowidWeb.Management.Utilities.Navigation
   alias FirmowidWeb.Timetracker.Utilities.Navigation, as: TimetrackerNavigation
@@ -114,11 +115,6 @@ defmodule FirmowidWeb.Management.Views.Project do
     end
   end
 
-  @impl true
-  def handle_info(:inbox_refresh, socket) do
-    {:noreply, assign_project_data(socket)}
-  end
-
   def handle_event("delete_project", _, socket) do
     scope = socket.assigns.ash_scope
     project = socket.assigns.project
@@ -133,6 +129,11 @@ defmodule FirmowidWeb.Management.Views.Project do
       {:error, %Ash.Error.Invalid{errors: [%{message: message} = error | _]}} ->
         {:noreply, put_flash(socket, :error, Inputs.translate_error({message, Map.get(error, :vars, [])}))}
     end
+  end
+
+  @impl true
+  def handle_info(:inbox_refresh, socket) do
+    {:noreply, assign_project_data(socket)}
   end
 
   # ── Archived project: all-time totals ─────────────────────────────────
@@ -249,8 +250,31 @@ defmodule FirmowidWeb.Management.Views.Project do
 
   defp assign_budget_usage(socket) do
     %{project: project, selected_date: selected_date, ash_scope: scope} = socket.assigns
+    budget_usage = ProjectBudget.usage(project, selected_date, scope)
 
-    assign(socket, :budget_usage, ProjectBudget.usage(project, selected_date, scope))
+    socket
+    |> assign(:budget_usage, budget_usage)
+    |> assign_tagged_cost_invoices(budget_usage, project, selected_date, scope)
+  end
+
+  defp assign_tagged_cost_invoices(socket, %{kind: :amount}, project, date, scope) do
+    case ProjectBudget.tagged_cost_invoice_breakdown(project, date, scope) do
+      %{invoices: invoices, total_invoice_cost: total} ->
+        socket
+        |> assign(:tagged_cost_invoices, invoices)
+        |> assign(:total_invoice_cost, total)
+
+      nil ->
+        socket
+        |> assign(:tagged_cost_invoices, [])
+        |> assign(:total_invoice_cost, Decimal.new(0))
+    end
+  end
+
+  defp assign_tagged_cost_invoices(socket, _budget_usage, _project, _date, _scope) do
+    socket
+    |> assign(:tagged_cost_invoices, [])
+    |> assign(:total_invoice_cost, Decimal.new(0))
   end
 
   # Build per-user cost maps. `project.members` gives current members; sessions
@@ -359,6 +383,17 @@ defmodule FirmowidWeb.Management.Views.Project do
     ~H"""
     {@before_name}<b>{@name}</b>{@after_name}
     """
+  end
+
+  @doc false
+  def amount_budget?(%{kind: :amount}), do: true
+  def amount_budget?(_), do: false
+
+  @doc false
+  def money_pln(amount) do
+    :PLN
+    |> Money.new(amount)
+    |> Money.to_string!(fractional_digits: 2)
   end
 
   @doc false
