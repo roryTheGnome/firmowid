@@ -29,7 +29,6 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
     scope = socket.assigns.ash_scope
     params = Navigation.project_params(params)
     selected_date = Navigation.parse_month(params)
-    active_months = Timetracker.months_with_sessions(%{project_id: project_id}, scope)
 
     case load_spending_data(project_id, selected_date, scope) do
       {:no_budget, project} ->
@@ -38,12 +37,8 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
       {:ok, project, breakdown, employees} ->
         {:noreply,
          socket
-         |> assign(:project, project)
          |> assign(:selected_date, selected_date)
-         |> assign(:active_months, active_months)
-         |> assign(:breakdown, breakdown)
-         |> assign(:employees, employees)
-         |> assign(:page_title, gettext("%{project} — budget spending", project: project.name))}
+         |> assign_spending_breakdown(project, breakdown, employees, scope)}
     end
   end
 
@@ -108,11 +103,17 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
       {:ok, project, breakdown, employees} ->
         employees = preserve_expanded(socket.assigns.employees, employees)
 
-        socket
-        |> assign(:project, project)
-        |> assign(:breakdown, breakdown)
-        |> assign(:employees, employees)
+        assign_spending_breakdown(socket, project, breakdown, employees, scope)
     end
+  end
+
+  defp assign_spending_breakdown(socket, project, breakdown, employees, scope) do
+    socket
+    |> assign(:project, project)
+    |> assign(:breakdown, breakdown)
+    |> assign(:employees, employees)
+    |> assign(:active_months, Timetracker.months_with_sessions(%{project_id: project.id}, scope))
+    |> assign(:page_title, gettext("%{project} — budget spending", project: project.name))
   end
 
   defp load_spending_data(project_id, selected_date, scope) do
