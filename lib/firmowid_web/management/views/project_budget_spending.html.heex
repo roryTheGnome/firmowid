@@ -123,12 +123,7 @@
 
               <p :if={amount_budget?(@breakdown)} class="text-right text-grey-500 max-md:hidden">
                 <%= if employee.hourly_rate do %>
-                  {gettext("%{amount}/h",
-                    amount:
-                      :PLN
-                      |> Money.new(employee.hourly_rate)
-                      |> Money.to_string!(fractional_digits: 0)
-                  )}
+                  {gettext("%{amount}/h", amount: money_pln(employee.hourly_rate))}
                 <% else %>
                   —
                 <% end %>
@@ -140,9 +135,7 @@
 
               <p :if={amount_budget?(@breakdown)} class="text-right text-grey-900">
                 <%= if employee.cost do %>
-                  {:PLN
-                  |> Money.new(employee.cost)
-                  |> Money.to_string!(fractional_digits: 0)}
+                  {money_pln(employee.cost)}
                 <% else %>
                   —
                 <% end %>
@@ -203,9 +196,7 @@
 
             <p :if={amount_budget?(@breakdown)} class="text-right font-bold">
               <%= if @breakdown.total_employee_cost do %>
-                {:PLN
-                |> Money.new(@breakdown.total_employee_cost)
-                |> Money.to_string!(fractional_digits: 0)}
+                {money_pln(@breakdown.total_employee_cost)}
               <% else %>
                 —
               <% end %>
@@ -256,9 +247,7 @@
               </p>
 
               <p class="text-right text-grey-900">
-                {:PLN
-                |> Money.new(invoice.share)
-                |> Money.to_string!(fractional_digits: 0)}
+                {money_pln(invoice.share)}
               </p>
             </div>
           </div>
@@ -269,9 +258,7 @@
             </p>
             <div class="max-md:hidden" />
             <p class="text-right font-bold">
-              {:PLN
-              |> Money.new(@breakdown.total_invoice_cost)
-              |> Money.to_string!(fractional_digits: 0)}
+              {money_pln(@breakdown.total_invoice_cost)}
             </p>
           </div>
         </div>

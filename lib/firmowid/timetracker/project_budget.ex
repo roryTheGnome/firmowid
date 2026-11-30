@@ -123,10 +123,7 @@ defmodule Firmowid.Timetracker.ProjectBudget do
 
       total_employee_cost =
         if project.budget_kind == :amount do
-          employees
-          |> Enum.map(& &1.cost)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+          employees |> Enum.map(& &1.cost) |> sum_costs()
         end
 
       invoices =
@@ -293,20 +290,29 @@ defmodule Firmowid.Timetracker.ProjectBudget do
       salary_by_user = Map.new(salaries, &{&1.member.user_id, &1.hourly_rate})
       session_salary_cost(month_sessions, salary_by_user)
     end)
+    |> Enum.reject(&is_nil/1)
     |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
   end
 
   defp session_salary_cost(sessions, salary_by_user) do
-    sessions
-    |> Enum.group_by(& &1.member.user_id)
-    |> Enum.map(fn {user_id, user_sessions} ->
-      time = user_sessions |> Enum.map(& &1.duration) |> Enum.sum()
-      rate = Map.get(salary_by_user, user_id)
-      hours = Timetracker.seconds_to_hours(time)
-      rate && Decimal.mult(rate, Decimal.new(hours))
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+    costs =
+      sessions
+      |> Enum.group_by(& &1.member.user_id)
+      |> Enum.map(fn {user_id, user_sessions} ->
+        rate = Map.get(salary_by_user, user_id)
+
+        if salary_rate_present?(rate) do
+          time = user_sessions |> Enum.map(& &1.duration) |> Enum.sum()
+          hours = Timetracker.seconds_to_hours(time)
+          Decimal.mult(rate, Decimal.new(hours))
+        end
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    case costs do
+      [] -> nil
+      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
+    end
   end
 
   defp tagged_cost_invoices(%Project{tag_definition_id: nil}, _period, _scope), do: Decimal.new(0)
@@ -385,7 +391,7 @@ defmodule Firmowid.Timetracker.ProjectBudget do
         id: user.id,
         user: user,
         time_worked: time,
-        hourly_rate: Map.get(display_rate_by_user, uid),
+        hourly_rate: display_hourly_rate(Map.get(display_rate_by_user, uid)),
         cost: cost,
         removed_from_project: not MapSet.member?(member_ids, uid)
       }
@@ -408,7 +414,27 @@ defmodule Firmowid.Timetracker.ProjectBudget do
       salary_by_user = Map.new(salaries, &{&1.member.user_id, &1.hourly_rate})
       session_salary_cost(month_sessions, salary_by_user)
     end)
-    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
+    end
+  end
+
+  defp sum_costs(costs) do
+    costs
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
+    end
+  end
+
+  defp salary_rate_present?(nil), do: false
+  defp salary_rate_present?(rate), do: not Decimal.equal?(rate, 0)
+
+  defp display_hourly_rate(rate) do
+    if salary_rate_present?(rate), do: rate, else: nil
   end
 
   defp resolve_user(uid, users_by_id, scope) do

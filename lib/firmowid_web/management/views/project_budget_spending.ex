@@ -93,6 +93,13 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
 
   def budget_back_params(_breakdown, _selected_date), do: %{}
 
+  @doc false
+  def money_pln(amount) do
+    :PLN
+    |> Money.new(amount)
+    |> Money.to_string!(fractional_digits: 2)
+  end
+
   defp reload_breakdown(socket) do
     %{project: %{id: project_id}, selected_date: selected_date, ash_scope: scope} = socket.assigns
 
