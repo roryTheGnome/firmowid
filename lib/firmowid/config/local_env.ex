@@ -132,25 +132,22 @@ defmodule Firmowid.Config.LocalEnv do
   end
 
   # sobelow_skip ["CI.System"]
-  # The executable path is resolved by System.find_executable/1, and all command
-  # arguments are static strings except the shell-escaped executable path.
+  # The executable path is resolved by System.find_executable/1 for the fixed
+  # Infisical command, and all arguments are static strings, not user input.
   defp run_infisical_export(infisical) do
-    command =
-      Enum.join(
-        [
-          shell_escape(infisical),
-          "export",
-          "--env=dev",
-          "--path=/app",
-          "--format=dotenv",
-          "--domain=https://infisical.alergeek.me",
-          "--silent",
-          "< /dev/null"
-        ],
-        " "
-      )
+    args = [
+      "export",
+      "--env=dev",
+      "--path=/app",
+      "--format=dotenv",
+      "--domain=https://infisical.alergeek.me",
+      "--silent"
+    ]
 
-    task = Task.async(fn -> System.cmd("sh", ["-c", command], stderr_to_stdout: true) end)
+    task =
+      Task.async(fn ->
+        System.cmd(infisical, args, input: "", stderr_to_stdout: true)
+      end)
 
     case Task.yield(task, @infisical_export_timeout) || Task.shutdown(task) do
       {:ok, {dotenv, 0}} -> {:ok, dotenv}
@@ -158,8 +155,6 @@ defmodule Firmowid.Config.LocalEnv do
       _ -> {:error, :timeout}
     end
   end
-
-  defp shell_escape(arg), do: "'" <> String.replace(arg, "'", "'\\''") <> "'"
 
   defp load_dotenv_file do
     ".env.worktree" |> File.read!() |> parse_dotenv() |> System.put_env()
