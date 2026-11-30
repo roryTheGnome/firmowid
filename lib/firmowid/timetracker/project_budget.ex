@@ -11,7 +11,6 @@ defmodule Firmowid.Timetracker.ProjectBudget do
   this module.
   """
   alias Firmowid.Analysis.CategoryTotals
-  alias Firmowid.Core
   alias Firmowid.Invoicing
   alias Firmowid.Payroll
   alias Firmowid.Scope
@@ -37,29 +36,11 @@ defmodule Firmowid.Timetracker.ProjectBudget do
           percent: Decimal.t(),
           status: status()
         }
-  @type employee_row :: %{
-          id: String.t(),
-          user: Core.User.t(),
-          time_worked: non_neg_integer(),
-          hourly_rate: Decimal.t() | nil,
-          cost: Decimal.t() | nil,
-          removed_from_project: boolean()
-        }
   @type invoice_row :: %{
           id: String.t(),
           seller_display_name: String.t() | nil,
           sale_date: Date.t() | nil,
           share: Decimal.t()
-        }
-  @type spending_breakdown :: %{
-          kind: :hours | :amount,
-          period: period(),
-          usage: usage(),
-          employees: [employee_row()],
-          invoices: [invoice_row()],
-          total_time_worked: non_neg_integer(),
-          total_employee_cost: Decimal.t() | nil,
-          total_invoice_cost: Decimal.t()
         }
 
   @doc """
@@ -105,66 +86,27 @@ defmodule Firmowid.Timetracker.ProjectBudget do
   end
 
   @doc """
-  Returns per-employee and tagged-invoice spending for a budget period, or `nil`
-  when the project has no budget or the actor is not an admin.
-
-  Totals match `usage/3` for the same project and reference date.
+  Returns tagged cost invoices for an amount budget period, or `nil` when the
+  project has no amount budget or the actor is not an admin.
   """
-  @spec spending_breakdown(Project.t(), Date.t(), Scope.t()) :: spending_breakdown() | nil
-  def spending_breakdown(project, reference_date, scope) do
+  @spec tagged_cost_invoice_breakdown(Project.t(), Date.t(), Scope.t()) ::
+          %{invoices: [invoice_row()], total_invoice_cost: Decimal.t()} | nil
+  def tagged_cost_invoice_breakdown(project, reference_date, scope) do
     with true <- admin_scope?(scope),
-         true <- budget_configured?(project) do
-      project = Ash.load!(project, [members: [:user]], scope: scope)
+         true <- budget_configured?(project),
+         :amount <- project.budget_kind do
       period = period(project, reference_date)
-      sessions = sessions(project, period, scope)
-
-      employees = employee_rows(project, sessions, period, scope)
-      total_time_worked = employees |> Enum.map(& &1.time_worked) |> Enum.sum()
-
-      total_employee_cost =
-        if project.budget_kind == :amount do
-          employees |> Enum.map(& &1.cost) |> sum_costs()
-        end
-
-      invoices =
-        if project.budget_kind == :amount,
-          do: tagged_cost_invoice_rows(project, period, scope),
-          else: []
+      invoices = tagged_cost_invoice_rows(project, period, scope)
 
       total_invoice_cost =
         invoices
         |> Enum.map(& &1.share)
         |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
 
-      %{
-        kind: project.budget_kind,
-        period: period,
-        usage: compute_usage(project, reference_date, scope),
-        employees: employees,
-        invoices: invoices,
-        total_time_worked: total_time_worked,
-        total_employee_cost: total_employee_cost,
-        total_invoice_cost: total_invoice_cost
-      }
+      %{invoices: invoices, total_invoice_cost: total_invoice_cost}
     else
       _ -> nil
     end
-  end
-
-  @doc """
-  Recomputes the `used` value from a `spending_breakdown/3` result.
-
-  For hours budgets this is logged time in hours; for amount budgets it is the
-  sum of employee salary cost and tagged cost-invoice shares.
-  """
-  @spec spending_components_used(spending_breakdown()) :: Decimal.t()
-  def spending_components_used(%{kind: :hours, total_time_worked: seconds}) do
-    seconds_to_hours(seconds)
-  end
-
-  def spending_components_used(%{kind: :amount} = breakdown) do
-    employee_cost = breakdown.total_employee_cost || Decimal.new(0)
-    Decimal.add(employee_cost, breakdown.total_invoice_cost)
   end
 
   defp compute_usage(%Project{} = project, reference_date, scope) do
@@ -354,95 +296,8 @@ defmodule Firmowid.Timetracker.ProjectBudget do
     |> Enum.sort_by(& &1.sale_date, {:desc, Date})
   end
 
-  defp employee_rows(project, sessions, period, scope) do
-    time_by_user =
-      sessions
-      |> Enum.group_by(& &1.member.user_id)
-      |> Map.new(fn {uid, ss} -> {uid, ss |> Enum.map(& &1.duration) |> Enum.sum()} end)
-
-    member_ids = MapSet.new(project.members, & &1.user_id)
-    session_user_ids = MapSet.new(Map.keys(time_by_user))
-    all_user_ids = MapSet.union(member_ids, session_user_ids)
-
-    users_by_id = Map.new(project.members, &{&1.user_id, %{&1.user | member: &1}})
-
-    display_salaries =
-      Payroll.list_salaries!(%{active_at: Date.end_of_month(period.ends_on)},
-        scope: scope,
-        load: [:member]
-      )
-
-    display_rate_by_user = Map.new(display_salaries, &{&1.member.user_id, &1.hourly_rate})
-
-    all_user_ids
-    |> Enum.map(fn uid ->
-      user = resolve_user(uid, users_by_id, scope)
-      time = Map.get(time_by_user, uid, 0)
-
-      cost =
-        if time == 0 do
-          nil
-        else
-          user_sessions = Enum.filter(sessions, &(&1.member.user_id == uid))
-          employee_salary_cost(user_sessions, scope)
-        end
-
-      %{
-        id: user.id,
-        user: user,
-        time_worked: time,
-        hourly_rate: display_hourly_rate(Map.get(display_rate_by_user, uid)),
-        cost: cost,
-        removed_from_project: not MapSet.member?(member_ids, uid)
-      }
-    end)
-    |> Enum.sort_by(&{&1.removed_from_project, &1.user.member.name, &1.user.email})
-  end
-
-  defp employee_salary_cost(user_sessions, scope) do
-    user_sessions
-    |> Enum.group_by(fn session ->
-      session.start_datetime |> DateTime.to_date() |> Date.beginning_of_month()
-    end)
-    |> Enum.map(fn {month, month_sessions} ->
-      salaries =
-        Payroll.list_salaries!(%{active_at: Date.end_of_month(month)},
-          scope: scope,
-          load: [:member]
-        )
-
-      salary_by_user = Map.new(salaries, &{&1.member.user_id, &1.hourly_rate})
-      session_salary_cost(month_sessions, salary_by_user)
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> case do
-      [] -> nil
-      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
-    end
-  end
-
-  defp sum_costs(costs) do
-    costs
-    |> Enum.reject(&is_nil/1)
-    |> case do
-      [] -> nil
-      costs -> Enum.reduce(costs, Decimal.new(0), &Decimal.add/2)
-    end
-  end
-
   defp salary_rate_present?(nil), do: false
   defp salary_rate_present?(rate), do: not Decimal.equal?(rate, 0)
-
-  defp display_hourly_rate(rate) do
-    if salary_rate_present?(rate), do: rate, else: nil
-  end
-
-  defp resolve_user(uid, users_by_id, scope) do
-    case Map.get(users_by_id, uid) do
-      nil -> Core.get_org_user!(%{id: uid}, scope: scope, load: [:member])
-      u -> u
-    end
-  end
 
   defp project_invoice_share(invoice, key) do
     with {:ok, %Money{} = amount} <- invoice_amount_pln(invoice),
