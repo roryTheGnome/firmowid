@@ -230,7 +230,7 @@
         <div class="grid grid-cols-[minmax(0,1fr)_minmax(min-content,7rem)_minmax(min-content,7rem)] items-center gap-x-4 gap-y-2 max-md:grid-cols-[minmax(0,1fr)_max-content]">
           <div class="col-span-full grid grid-cols-subgrid px-2 py-1 text-sm text-grey-500">
             <p>{gettext("Counterparty")}</p>
-            <p class="text-right max-md:hidden">{gettext("Issue date")}</p>
+            <p class="text-right max-md:hidden">{gettext("Sale date")}</p>
             <p class="text-right">{gettext("Project share")}</p>
           </div>
 
@@ -248,8 +248,8 @@
               </.link>
 
               <p class="text-right text-grey-500 max-md:hidden">
-                <%= if invoice.issue_date do %>
-                  {Firmowid.Cldr.Date.to_string!(invoice.issue_date, format: :long)}
+                <%= if invoice.sale_date do %>
+                  {Firmowid.Cldr.Date.to_string!(invoice.sale_date, format: :long)}
                 <% else %>
                   —
                 <% end %>

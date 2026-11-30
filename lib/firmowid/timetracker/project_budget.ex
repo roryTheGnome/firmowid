@@ -48,7 +48,7 @@ defmodule Firmowid.Timetracker.ProjectBudget do
   @type invoice_row :: %{
           id: String.t(),
           seller_display_name: String.t() | nil,
-          issue_date: Date.t() | nil,
+          sale_date: Date.t() | nil,
           share: Decimal.t()
         }
   @type spending_breakdown :: %{
@@ -330,7 +330,7 @@ defmodule Firmowid.Timetracker.ProjectBudget do
     }
     |> Invoicing.list_cost_invoices!(
       scope: scope,
-      load: [:effective_amount, entity_tags: [:tag_definition]]
+      load: [:effective_amount, :effective_sale_date, entity_tags: [:tag_definition]]
     )
     |> Enum.map(fn invoice ->
       share = project_invoice_share(invoice, key)
@@ -339,13 +339,13 @@ defmodule Firmowid.Timetracker.ProjectBudget do
         %{
           id: invoice.id,
           seller_display_name: invoice.seller_display_name,
-          issue_date: invoice.issue_date,
+          sale_date: invoice.effective_sale_date,
           share: share
         }
       end
     end)
     |> Enum.reject(&is_nil/1)
-    |> Enum.sort_by(& &1.issue_date, {:desc, Date})
+    |> Enum.sort_by(& &1.sale_date, {:desc, Date})
   end
 
   defp employee_rows(project, sessions, period, scope) do
