@@ -29,30 +29,21 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
     scope = socket.assigns.ash_scope
     params = Navigation.project_params(params)
     selected_date = Navigation.parse_month(params)
-
-    project = Project.get!(project_id, scope: scope, load: [:counterparty])
     active_months = Timetracker.months_with_sessions(%{project_id: project_id}, scope)
 
-    case ProjectBudget.spending_breakdown(project, selected_date, scope) do
-      nil ->
+    case load_spending_data(project_id, selected_date, scope) do
+      {:no_budget, project} ->
+        {:noreply, redirect_no_budget(socket, project, selected_date)}
+
+      {:ok, project, breakdown, employees} ->
         {:noreply,
          socket
-         |> put_flash(:error, gettext("This project has no budget."))
-         |> push_navigate(to: Navigation.project_path(project.id, %{miesiac: selected_date}))}
-
-      breakdown ->
-        employees = enrich_employees(breakdown.employees, scope)
-
-        socket =
-          socket
-          |> assign(:project, project)
-          |> assign(:selected_date, selected_date)
-          |> assign(:active_months, active_months)
-          |> assign(:breakdown, breakdown)
-          |> assign(:employees, employees)
-          |> assign(:page_title, gettext("%{project} — budget spending", project: project.name))
-
-        {:noreply, socket}
+         |> assign(:project, project)
+         |> assign(:selected_date, selected_date)
+         |> assign(:active_months, active_months)
+         |> assign(:breakdown, breakdown)
+         |> assign(:employees, employees)
+         |> assign(:page_title, gettext("%{project} — budget spending", project: project.name))}
     end
   end
 
@@ -108,19 +99,35 @@ defmodule FirmowidWeb.Management.Views.ProjectBudgetSpending do
   def budget_back_params(_breakdown, _selected_date), do: %{}
 
   defp reload_breakdown(socket) do
-    %{project: project, selected_date: selected_date, ash_scope: scope} = socket.assigns
+    %{project: %{id: project_id}, selected_date: selected_date, ash_scope: scope} = socket.assigns
 
-    case ProjectBudget.spending_breakdown(project, selected_date, scope) do
-      nil ->
+    case load_spending_data(project_id, selected_date, scope) do
+      {:no_budget, project} ->
+        redirect_no_budget(socket, project, selected_date)
+
+      {:ok, project, breakdown, employees} ->
+        employees = preserve_expanded(socket.assigns.employees, employees)
+
         socket
-
-      breakdown ->
-        employees = preserve_expanded(socket.assigns.employees, enrich_employees(breakdown.employees, scope))
-
-        socket
+        |> assign(:project, project)
         |> assign(:breakdown, breakdown)
         |> assign(:employees, employees)
     end
+  end
+
+  defp load_spending_data(project_id, selected_date, scope) do
+    project = Project.get!(project_id, scope: scope, load: [:counterparty])
+
+    case ProjectBudget.spending_breakdown(project, selected_date, scope) do
+      nil -> {:no_budget, project}
+      breakdown -> {:ok, project, breakdown, enrich_employees(breakdown.employees, scope)}
+    end
+  end
+
+  defp redirect_no_budget(socket, project, selected_date) do
+    socket
+    |> put_flash(:error, gettext("This project has no budget."))
+    |> push_navigate(to: Navigation.project_path(project.id, %{miesiac: selected_date}))
   end
 
   defp preserve_expanded(previous, current) do
